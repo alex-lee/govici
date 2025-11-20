@@ -287,9 +287,6 @@ func (cc *clientConn) wait(ctx context.Context) (*Message, error) {
 		}
 
 		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-
 		case ev, ok := <-cc.ec:
 			if !ok {
 				return nil, fmt.Errorf("vici: error waiting for event: %w", io.ErrClosedPipe)
@@ -297,24 +294,37 @@ func (cc *clientConn) wait(ctx context.Context) (*Message, error) {
 
 			return ev.Message, nil
 
-		case p, ok := <-cc.pc:
-			if !ok {
-				return nil, fmt.Errorf("vici: error waiting for response: %w", io.ErrClosedPipe)
+		default:
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+
+			case ev, ok := <-cc.ec:
+				if !ok {
+					return nil, fmt.Errorf("vici: error waiting for event: %w", io.ErrClosedPipe)
+				}
+
+				return ev.Message, nil
+
+			case p, ok := <-cc.pc:
+				if !ok {
+					return nil, fmt.Errorf("vici: error waiting for response: %w", io.ErrClosedPipe)
+				}
+
+				if p.header.seq != cc.wseq {
+					// This is not the packet you're looking for...
+					continue
+				}
+
+				return p, nil
+
+			case err, ok := <-cc.err:
+				if !ok {
+					err = io.ErrClosedPipe
+				}
+
+				return nil, fmt.Errorf("vici: error waiting for data: %w", err)
 			}
-
-			if p.header.seq != cc.wseq {
-				// This is not the packet you're looking for...
-				continue
-			}
-
-			return p, nil
-
-		case err, ok := <-cc.err:
-			if !ok {
-				err = io.ErrClosedPipe
-			}
-
-			return nil, fmt.Errorf("vici: error waiting for data: %w", err)
 		}
 	}
 }
